@@ -1,56 +1,41 @@
 # toCsv 동작 명세 (notes-example)
 
-대상: `C:/rea-labs/notes-example` (디렉터리 SHA-256 `97540263…8b08e0`),
-`csv.js` SHA-256 `6875aeec…bd0018`.
+대상: `C:/rea-labs/notes-example` (디렉터리 SHA-256 `92c09c11…bfc0e`)
+REA 분석 Evidence: `ev_8aeecfd7…0ebbc` (analyze_javascript_application, 소스 4개 파싱 완료)
 
-확인 근거 구분:
+표기: **[REA]** = REA Evidence로 확인, **[SRC]** = 소스를 직접 읽어 확인, **[추론]** = 언어 규칙에서 도출
 
-- **[REA]** REA Evidence로 확인한 사실 (Evidence ID 표기)
-- **[소스]** `csv.js` / `main.js` 소스를 직접 읽어 확인한 사실
-- **[실행]** 원본 `csv.js`를 node v24.22.1로 직접 호출한 탐침 결과.
-  REA `capture_process_scenario`가 Windows에서 지원되지 않아(`capability_unavailable`)
-  REA Evidence가 아닌 일반 실행 관찰이다.
-
-## 1. 모듈·호출 구조
+## 1. 호출 맥락
 
 | 사실 | 근거 |
 |---|---|
-| `csv.js`는 CommonJS 소스 모듈이며 내보내기 관계 1개(`default` = `module.exports`)를 가진다 | [REA] `ev_f1ecf182…db567` (부모 `ev_b363fbc3…d8ae`) |
-| `main.js`는 1개의 main IPC 핸들러를 가지며, 렌더러 전송 1건과 짝지어진다 | [REA] 요약 `ev_5b1a69ef…c4420a` (main_handlers 1, paired_renderer_transmissions 1) |
-| `module.exports = { toCsv }` — 내보내는 이름은 `toCsv` | [소스] csv.js:11 |
-| `main.js`는 `ipcMain.handle("notes:export", …)` 안에서 `toCsv(notes)`를 호출하고 결과를 `downloads/notes.csv`에 `"utf8"`(BOM 없음)로 쓴다 | [소스] main.js:8-11 |
-| main.js가 실제로 넘기는 입력은 `[{ id: 1, title: "First note" }]` | [소스] main.js:6 |
+| `toCsv`는 `csv.js` 1:0–9:1에 정의된 함수 | [REA] trace_javascript_semantics `ev_5aab8cf4…`, 노드 `toCsv` (csv.js) |
+| `main.js` 4행에서 `require("./csv.js")` 결과를 구조 분해해 `toCsv`를 꺼냄 | [REA] `ev_74e36cd9…` destructure `/toCsv` (main.js 4:8–4:13). 단 REA는 receiver를 미해결(ambiguous-target)로 남김 → 연결 자체는 [SRC]로 확인 |
+| IPC 채널 `notes:export`가 main 핸들러 1개, renderer 송신 1개로 짝지어짐 | [REA] trace_application_feature `ev_eab00931…` (seed 1건, 30 노드/41 엣지, complete-within-source) |
+| 핸들러는 `toCsv(notes)` 결과를 `downloads/notes.csv`에 `"utf8"`로 `writeFileSync`하고 경로를 반환 | [SRC] main.js 8–12 |
+| 실제 입력은 `[{ id: 1, title: "First note" }]` 고정 배열 | [SRC] main.js 6 |
+| toCsv 본문의 멤버 호출(6행 `notes.map`, 4–7행 `[...].join`)은 호출 대상 미해결 | [REA] unknown `dynamic-call: Unsupported MemberExpression call target` ×2 → 아래 규칙은 [SRC] |
 
-REA 한계: 문자열 리터럴 `"id,title"`로 `trace_application_feature` / `trace_javascript_semantics`를
-시도했으나 매칭 0건(`ev_1ef17e03…a26`, `ev_6aada865…501`). 그래프 커버리지가 partial이므로
-이는 부재 증거가 아니며, 아래 출력 규칙은 REA가 관찰하지 못했다.
+REA는 정적 분석만 수행했으며 실행을 관찰하지 않았습니다.
 
-## 2. 입력
+## 2. 입력 규칙
 
-- `notes`: `.map`을 가진 배열. 각 원소에서 `id`, `title` 속성만 읽는다. [소스][실행]
-- 배열이 아니면(`undefined`, `null`, `{}`) `TypeError`가 던져진다. [실행]
+- I1 [SRC] 인자 1개: `notes` 배열(`.map`을 가진 배열). 각 요소에서 `id`, `title` 속성만 읽음. 다른 속성은 무시.
+- I2 [SRC] 입력 검증 없음. 배열이 아니면 `.map` 부재로 TypeError.
+- I3 [추론] 요소가 `null`/`undefined`이면 속성 접근에서 TypeError.
 
 ## 3. 출력 규칙
 
-반환값은 JS 문자열(호출자가 UTF-8로 인코딩).
+- O1 [SRC] 반환값은 문자열. 첫 줄은 리터럴 헤더 `id,title`.
+- O2 [SRC] 요소마다 한 줄: `<id>,"<title 이스케이프>"`.
+- O3 [SRC] `id`는 따옴표·이스케이프 없이 템플릿 리터럴로 문자열화(ToString). 쉼표가 있어도 그대로 → `undefined`면 `undefined`, `null`이면 `null`.
+- O4 [SRC] `title`은 `String(title)`로 변환 후 모든 `"`를 `""`로 바꾸고 전체를 `"`로 감쌈. **항상** 감쌈(필요 여부 판단 없음). `undefined`→`"undefined"`, `null`→`"null"`.
+- O5 [SRC] 쉼표, 줄바꿈(`\n`, `\r`), 한글 등 다른 문자는 변환 없이 그대로 따옴표 안에 들어감.
+- O6 [SRC] 줄 구분자는 `\n`(LF), CRLF 아님. 행 순서 = 배열 순서.
+- O7 [SRC] 마지막 줄 뒤에도 `\n` 하나를 붙임. 빈 배열 → `"id,title\n"`.
+- O8 [SRC/추론] BOM 없음. 파일 저장 시 UTF-8 인코딩(main.js의 `"utf8"`).
 
-1. 첫 줄은 정확히 `id,title`. [소스][실행]
-2. 각 note마다 한 줄, 입력 순서 유지: `<id>,<quoted title>`. [소스][실행]
-3. **id**: `String(id)` 그대로, 인용·이스케이프 없음 (`"1,2"` → `1,2`, `a"b` → `a"b`). [실행]
-4. **title**: `String(title)`로 변환 후 모든 `"`를 `""`로 바꾸고 전체를 `"`로 감싼다.
-   쉼표·줄바꿈 여부와 무관하게 **항상** 인용. [소스][실행]
-   - `null` → `"null"`, `undefined`/누락 → `"undefined"`, `42` → `"42"`, `""` → `""`. [실행]
-   - 제목 안의 `\n`, `\r\n`은 변환 없이 그대로 유지. [실행]
-   - 한글 등 비ASCII는 변환 없이 그대로. [실행]
-5. 줄 구분자는 `\n`(LF). 마지막 줄 뒤에도 `\n` 하나가 붙는다. [소스][실행]
-6. 빈 배열 → `"id,title\n"`. [실행]
+## 4. 경계 사례 [추론]
 
-## 4. 관찰 예시 [실행]
-
-| 입력 | 출력 (JSON 표기) |
-|---|---|
-| `[]` | `"id,title\n"` |
-| `[{id:3,title:'say "hi"'}]` | `"id,title\n3,\"say \"\"hi\"\"\"\n"` |
-| `[{id:4,title:"line1\nline2"}]` | `"id,title\n4,\"line1\nline2\"\n"` |
-| `[{id:6,title:"한글 제목"}]` | `"id,title\n6,\"한글 제목\"\n"` |
-| `[{id:1,title:"a"},{id:2,title:"b"}]` | `"id,title\n1,\"a\"\n2,\"b\"\n"` |
+- E1 `title`이 Symbol이면 `String()`으로 `"Symbol(x)"`가 되지만, `id`가 Symbol이면 템플릿 리터럴에서 TypeError.
+- E2 희소 배열의 빈 슬롯은 빈 줄(`""`)이 됨(map이 구멍을 보존 → 스프레드가 undefined로 → join이 빈 문자열로).

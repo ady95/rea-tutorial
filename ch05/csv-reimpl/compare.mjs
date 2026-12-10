@@ -1,51 +1,44 @@
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
 import { toCsv as reimpl } from "./csv.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const { toCsv: original } = require(path.join(here, "..", "notes-example", "csv.js"));
+const { toCsv: original } = require("../notes-example/csv.js");
 
-const cases = [
-  ["empty array", []],
-  ["basic", [{ id: 1, title: "First note" }]],
-  ["comma", [{ id: 2, title: "a,b,c" }]],
-  ["double quote", [{ id: 3, title: 'say "hi"' }]],
-  ["only quotes", [{ id: 4, title: '""' }]],
-  ["LF newline", [{ id: 5, title: "line1\nline2" }]],
-  ["CRLF newline", [{ id: 6, title: "x\r\ny" }]],
-  ["korean", [{ id: 7, title: "한글 제목" }]],
-  ["all mixed", [{ id: 8, title: '회의, "중요"\n내일' }]],
-  ["empty title", [{ id: 9, title: "" }]],
-  ["number title", [{ id: 10, title: 42 }]],
-  ["null title", [{ id: 11, title: null }]],
-  ["missing title", [{ id: 12 }]],
-  ["id with comma/quote", [{ id: '1,"2"', title: "t" }]],
-  ["emoji", [{ id: 13, title: "😀 note" }]],
-  ["multiple rows", [{ id: 1, title: "a" }, { id: 2, title: "b,\"c\"" }, { id: 3, title: "다\n라" }]],
-];
+const cases = {
+  "빈 배열": [],
+  "main.js 기본 입력": [{ id: 1, title: "First note" }],
+  "쉼표": [{ id: 2, title: "a, b, c" }],
+  "큰따옴표": [{ id: 3, title: 'He said "hi"' }, { id: 4, title: '"' }],
+  "줄바꿈(LF/CRLF)": [{ id: 5, title: "line1\nline2" }, { id: 6, title: "x\r\ny" }],
+  "한글": [{ id: 7, title: "회의록 정리" }],
+  "혼합": [{ id: 8, title: '한글, "따옴표"\n그리고 줄바꿈' }],
+  "빈 제목/공백": [{ id: 9, title: "" }, { id: 10, title: "  " }],
+  "null·undefined·숫자": [{ id: null, title: undefined }, { title: null }, { id: 0, title: 42 }],
+  "id에 쉼표": [{ id: "1,2", title: "t" }],
+  "이모지·서로게이트": [{ id: 11, title: "😀 \uD800 끝" }],
+  "희소 배열": [{ id: 1, title: "a" }, , { id: 3, title: "c" }],
+  "여분 속성 무시": [{ id: 12, title: "t", body: "ignored" }],
+};
 
-let failures = 0;
-for (const [name, input] of cases) {
-  const a = Buffer.from(original(input), "utf8");
-  const b = Buffer.from(reimpl(input), "utf8");
-  const same = a.equals(b);
-  if (!same) failures++;
-  console.log(`${same ? "PASS" : "FAIL"}  ${name.padEnd(20)} ${a.length}B vs ${b.length}B`);
-  if (!same) {
-    console.log("  original:", a.toString("hex"));
-    console.log("  reimpl:  ", b.toString("hex"));
+function run(fn, input) {
+  try {
+    return { ok: true, bytes: Buffer.from(fn(input), "utf8") };
+  } catch (e) {
+    return { ok: false, error: `${e.constructor.name}` };
   }
 }
 
-for (const [name, bad] of [["undefined arg", undefined], ["null arg", null], ["object arg", {}]]) {
-  const threw = (fn) => { try { fn(bad); return null; } catch (e) { return e.constructor.name; } };
-  const ea = threw(original), eb = threw(reimpl);
-  const same = ea === eb;
-  if (!same) failures++;
-  console.log(`${same ? "PASS" : "FAIL"}  ${name.padEnd(20)} throws ${ea} vs ${eb}`);
-}
+const errorCases = { "null 입력": null, "객체 입력": {}, "null 요소": [null] };
 
-console.log(`\n${cases.length + 3 - failures}/${cases.length + 3} matched`);
-process.exitCode = failures ? 1 : 0;
+let failed = 0;
+for (const [name, input] of Object.entries({ ...cases, ...errorCases })) {
+  const a = run(original, input);
+  const b = run(reimpl, input);
+  const same = a.ok && b.ok ? a.bytes.equals(b.bytes) : !a.ok && !b.ok && a.error === b.error;
+  if (!same) failed++;
+  const detail = a.ok ? `${a.bytes.length}B ${JSON.stringify(a.bytes.toString("utf8"))}` : `throws ${a.error}`;
+  console.log(`${same ? "SAME" : "DIFF"}  ${name.padEnd(16)} ${detail}`);
+  if (!same) console.log(`      reimpl: ${b.ok ? JSON.stringify(b.bytes.toString("utf8")) : "throws " + b.error}`);
+}
+console.log(`\n${Object.keys(cases).length + Object.keys(errorCases).length}개 중 불일치 ${failed}개`);
+process.exitCode = failed ? 1 : 0;
