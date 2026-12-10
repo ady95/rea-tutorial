@@ -1,77 +1,48 @@
-// ShippingFee.dll 의 ReaLab.Shipping.ShippingCalculator.CalculateFee(int, string, bool) 재구현.
-// 명세(REA Evidence 기반)만 보고 작성했다. C# int(32비트, unchecked) 산술을 그대로 흉내 낸다.
+// Re-implementation of ShippingFee.dll based solely on SPEC.md.
 
-const BASE_FEE = { domestic: 3000, jeju: 6000, overseas: 15000 };
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
 
-const toInt32 = (n) => n | 0;
-// CIL div: 0 방향으로 버림
-const idiv = (a, b) => toInt32(Math.trunc(a / b));
+const BASE_FEE = { domestic: 3000, jeju: 6000, overseas: 15000 }; // C2
 
-export class ArgumentOutOfRangeError extends Error {
-  constructor(paramName) {
-    super(`Specified argument was out of the range of valid values. (Parameter '${paramName}')`);
-    this.name = 'ArgumentOutOfRangeException';
-    this.paramName = paramName;
-  }
-}
+export class ArgumentOutOfRangeError extends Error {}
+export class ArgumentError extends Error {}
+export class FormatError extends Error {}
+export class OverflowError extends Error {}
 
-export class ArgumentError extends Error {
-  constructor(message, paramName) {
-    super(`${message} (Parameter '${paramName}')`);
-    this.name = 'ArgumentException';
-    this.paramName = paramName;
-  }
-}
-
+// C1–C10. All arithmetic is unchecked int32 (C9).
 export function calculateFee(weightGrams, zone, express) {
-  const w = toInt32(weightGrams);
-  if (!(w > 0)) throw new ArgumentOutOfRangeError('weightGrams');
-
-  // string.op_Equality: 대소문자 구분, 서수 비교
-  if (!Object.hasOwn(BASE_FEE, zone)) throw new ArgumentError('unknown zone', 'zone');
+  if (weightGrams <= 0) throw new ArgumentOutOfRangeError('weightGrams'); // C1
+  if (!Object.hasOwn(BASE_FEE, zone)) throw new ArgumentError('unknown zone (Parameter \'zone\')'); // C3, C4
   const base = BASE_FEE[zone];
-
-  const extraUnits = Math.max(0, idiv(w - 1, 1000));
-  let fee = toInt32(base + toInt32(extraUnits * 1000));
-  if (express) fee = idiv(toInt32(fee * 3), 2);
-  return fee;
+  const units = Math.max(0, Math.trunc(((weightGrams - 1) | 0) / 1000)); // C5, C6
+  let fee = (base + Math.imul(units, 1000)) | 0; // C7
+  if (express) fee = Math.trunc(Math.imul(fee, 3) / 2) | 0; // C8
+  return fee; // C10
 }
 
-// Program.<Main>$ 의 명령줄 동작 재구현. { exitCode, stdout, error } 를 돌려준다.
-export function runCli(args) {
-  if (args.length < 2) {
-    return { exitCode: 1, stdout: 'usage: ShippingFee <weightGrams> <zone> [express]', error: null };
-  }
-  try {
-    const weight = parseInt32(args[0]);
-    const express = args.length > 2 && args[2] === 'express';
-    const fee = calculateFee(weight, args[1], express);
-    return { exitCode: 0, stdout: `fee=${fee}`, error: null };
-  } catch (e) {
-    return { exitCode: null, stdout: '', error: e.name };
-  }
-}
-
-// int.Parse(string) 근사: 앞뒤 공백, 선행 부호, 10진 숫자만 허용 (NumberStyles.Integer)
+// M5: Int32.Parse with NumberStyles.Integer (invariant-like sign symbols).
 export function parseInt32(s) {
-  const m = /^[\s]*([+-]?)(\d+)[\s]*$/.exec(s);
-  if (!m) {
-    const err = new Error('The input string was not in a correct format.');
-    err.name = 'FormatException';
-    throw err;
-  }
+  const m = /^[\t\n\v\f\r ]*([+-]?)([0-9]+)[\t\n\v\f\r ]*$/.exec(s);
+  if (!m) throw new FormatError(`The input string '${s}' was not in a correct format.`);
   const v = BigInt(m[1] + m[2]);
-  if (v > 2147483647n || v < -2147483648n) {
-    const err = new Error('Value was either too large or too small for an Int32.');
-    err.name = 'OverflowException';
-    throw err;
+  if (v < BigInt(INT32_MIN) || v > BigInt(INT32_MAX)) {
+    throw new OverflowError('Value was either too large or too small for an Int32.');
   }
   return Number(v);
 }
 
-if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/')}`) {
-  const r = runCli(process.argv.slice(2));
-  if (r.error) { console.error(r.error); process.exit(1); }
-  console.log(r.stdout);
-  process.exit(r.exitCode);
+// M1–M6: returns { stdout, exitCode, error } mirroring the CLI program.
+export function runCli(args) {
+  if (args.length < 2) {
+    return { stdout: 'usage: ShippingFee <weightGrams> <zone> [express]', exitCode: 1, error: null }; // M1
+  }
+  try {
+    const weight = parseInt32(args[0]); // M2
+    const zone = args[1];
+    const express = args.length > 2 && args[2] === 'express'; // M3
+    return { stdout: `fee=${calculateFee(weight, zone, express)}`, exitCode: 0, error: null }; // M4, M7
+  } catch (e) {
+    return { stdout: '', exitCode: null, error: e.constructor.name }; // M6: unhandled -> non-zero
+  }
 }

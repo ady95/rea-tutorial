@@ -1,6 +1,6 @@
 # 3장. AI 코딩 에이전트와 REA 연결
 
-검증 환경: REA(rea-agents) 6.8.0 · Windows 11 · Node.js 24.22.1 · Claude Code 2.1.299 (claude-opus-5-5) · Codex CLI 0.162.1 (gpt-6-astra) · 2026-11-13
+검증 환경: REA(rea-agents) 7.1.0 · Windows 11 · Node.js 24.22.1 · Claude Code 2.1.329 (claude-opus-5-5) · Codex CLI 0.162.1 (gpt-6-astra) · 2026-12-10
 
 | 파일 | 본문 |
 |---|---|
@@ -10,7 +10,7 @@
 
 ## Codex CLI 비대화형 실행 (03-2)
 
-REA 6.8.0에서는 `codex exec`가 `analyze_javascript_application` 호출을
+REA 6.8.0부터 `codex exec`가 `analyze_javascript_application` 호출을
 "MCP tool call requires approval, but approval policy is never"로 거부합니다.
 03-4의 비교 실험은 대상을 실행하지 않는 정적 분석 도구 세 개만 승인해서 실행했습니다.
 

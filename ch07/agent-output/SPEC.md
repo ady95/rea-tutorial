@@ -1,66 +1,44 @@
-# 동작 명세 (에이전트 답변)
+# ShippingFee.dll 동작 명세
 
-07-5 프롬프트에 대한 Claude Code(claude-opus-5-5) 답변을 그대로 옮겼습니다. 경로만 책 기준(C:/rea-labs)으로 바꿨습니다. 6.8.0 재실측에서는 에이전트가 명세를 파일이 아니라 답변으로 냈습니다.
+대상: `ShippingFee.dll` (SHA-256 `c81bf845ca43cd229434663e07657da58f9757c710ba3b543c13218e07003663`, MVID `8a946d53-b272-4ce6-b61e-b89b3fddc14d`, .NETCoreApp v10.0, IL-only)
 
-세 가지 모두 끝났고, 원본과 재구현 결과가 33개 입력 모두에서 같습니다(**33/33 일치**).
+근거 Evidence:
+- `ev_a36d6c13…1226` — inspect_managed_artifact (어셈블리 식별, 엔트리포인트 `0x06000001`)
+- `ev_7ec4e215…fd2e` — inspect_managed_members (메서드 3개의 CIL, #US 문자열, 호출 대상)
 
-## 1. 동작 명세: `ReaLab.Shipping.ShippingCalculator.CalculateFee(int weightGrams, string zone, bool express) : int`
+표기: **[관찰]** = REA Evidence의 CIL/메타데이터에서 직접 확인. **[추론]** = CIL 의미나 .NET 런타임 동작 지식으로 도출했고 REA가 실행하며 관찰한 것은 아님.
 
-REA `inspect_managed_members`로 DLL을 정적으로만 분석했습니다. 대상 파일의 SHA-256은 `c81bf845…7003663`, MVID는 `8a946d53-…`입니다. 쓴 Evidence는 다음과 같습니다.
-- 메서드 본문의 CIL 명령어 목록: `ev_14eac301…`
-- 문자열 리터럴: `ev_ccc9db41…`
-- 외부 메서드 참조: `ev_025f9bfe…`
-- 위 셋의 원본 분석: `ev_4d465e47…`
-
-표의 구분은 이렇습니다.
-- **[확인]**: CIL 명령어, 상수, 문자열, 호출 대상을 Evidence에서 직접 읽은 내용입니다.
-- **[추론]**: 그 Evidence를 해석했거나 .NET 런타임이 어떻게 동작하는지에 기댄 내용입니다.
+## 1. 계산 메서드 `ReaLab.Shipping.ShippingCalculator.CalculateFee(int weightGrams, string zone, bool express) : int` (토큰 0x06000003)
 
 | # | 규칙 | 근거 |
-|---|---|---|
-| R1 | `weightGrams > 0`이 아니면 `ArgumentOutOfRangeException("weightGrams")`를 던집니다. | **[확인]** IL_0000 `ldarg.0; ldc.i4.0; bgt.s`, 이어서 `ldstr "weightGrams"; newobj ArgumentOutOfRangeException(string); throw` |
-| R2 | 지역별 기본요금은 `"domestic"` 3000, `"jeju"` 6000, `"overseas"` 15000입니다. | **[확인]** `string.op_Equality`로 세 번 비교한 뒤 `ldc.i4 3000/6000/15000`, `stloc.2` |
-| R3 | 세 지역이 아니면 `ArgumentException("unknown zone", "zone")`을 던집니다. | **[확인]** IL_0050 `ldstr "unknown zone"; ldstr "zone"; newobj ArgumentException(string,string); throw` |
-| R3a | 지역 이름은 대소문자를 구분해 정확히 일치해야 합니다(`"Domestic"`은 오류). | **[추론]** `string.op_Equality`가 서수 비교라는 .NET의 의미에서 나온 해석입니다. |
-| R4 | 추가 단위 수는 `Math.Max(0, (weightGrams - 1) / 1000)`입니다. | **[확인]** `ldc.i4.0; ldarg.0; ldc.i4.1; sub; ldc.i4 1000; div; call Math.Max(int,int)` |
-| R4a | 결과적으로 1~1000g은 기본요금만 받고, 1000g을 넘을 때마다 1000g 단위로 한 칸씩 붙습니다(올림). | **[추론]** R1, R4와 정수 나눗셈의 버림 성질에서 이끌어 낸 해석입니다. |
-| R5 | 요금은 `기본요금 + 추가단위 × 1000`입니다. | **[확인]** `ldloc.0; ldc.i4 1000; mul; add; stloc.1` |
-| R6 | `express`가 참이면 `요금 × 3 / 2`이고, 정수 나눗셈이라 소수점 아래를 버립니다. | **[확인]** `ldarg.2; brfalse.s`, 이어서 `ldloc.1; ldc.i4.3; mul; ldc.i4.2; div` |
-| R7 | 산술은 32비트 int이고 오버플로를 검사하지 않습니다(값이 넘치면 음수로 돌아감). | **[확인]** 오버플로 검사 명령(`.ovf`)이 없고 `add`/`mul`/`sub`만 있습니다. **[추론]** 그래서 실제로 값이 넘쳐 음수가 됩니다. |
-| R8 | 결과는 `int` 하나로 반환합니다. | **[확인]** 시그니처 `i4(i4, string, bool)`, 마지막이 `ldloc.1; ret` |
+|---|------|------|
+| C1 | `weightGrams <= 0`이면 `ArgumentOutOfRangeException("weightGrams")`를 던진다. | [관찰] IL 0–14: `ldarg.0; ldc.i4.0; bgt.s 15` → `ldstr "weightGrams"; newobj ArgumentOutOfRangeException(string); throw` |
+| C2 | 기본 요금: `zone == "domestic"` → 3000, `"jeju"` → 6000, `"overseas"` → 15000 | [관찰] IL 15–78: `String.op_Equality` 비교 3번, 상수 3000/6000/15000를 local 2에 저장 |
+| C3 | 그 밖의 zone(null 포함)은 `ArgumentException("unknown zone", "zone")`을 던진다. | [관찰] IL 80–95. null도 같은 경로로 간다는 것은 [추론](op_Equality(null,"…")는 false) |
+| C4 | 문자열 비교는 대소문자를 구분하는 서수(ordinal) 비교다. `"Domestic"`이나 `" jeju"`는 C3으로 간다. | [관찰] 호출 대상이 `System.String::op_Equality`. 이것이 ordinal이라는 것은 .NET 의미론 [추론] |
+| C5 | 추가 단위 `n = Math.Max(0, (weightGrams - 1) / 1000)` | [관찰] IL 96–112: `ldc.i4.0; ldarg.0; ldc.i4.1; sub; ldc.i4 1000; div; call Math.Max(int,int)` |
+| C6 | `/`는 0 방향으로 버리는 int32 정수 나눗셈이다. 그래서 1–1000g → 0단위, 1001–2000g → 1단위가 된다(1kg마다 계단식). | `div` opcode는 [관찰], 버림 의미론은 ECMA-335 [추론]. C1 때문에 `weight ≥ 1`이므로 Max(0,…)는 실제로 아무 효과가 없다 [추론] |
+| C7 | `fee = base + n * 1000` | [관찰] IL 113–121: `ldloc.0; ldc.i4 1000; mul; add; stloc.1` |
+| C8 | `express == true`이면 `fee = fee * 3 / 2`(곱한 뒤 정수 나눗셈으로 버림). | [관찰] IL 122–130: `ldarg.2; brfalse.s; ldloc.1; ldc.i4.3; mul; ldc.i4.2; div` |
+| C9 | 산술은 unchecked int32라서 오버플로가 나면 예외 없이 랩어라운드된다. | [관찰] opcode가 `mul.ovf`/`add.ovf`가 아닌 `mul`/`add`/`sub`. 랩어라운드 결과값은 [추론] |
+| C10 | 반환값은 `fee`(int32)다. | [관찰] IL 131–132 |
 
-명령줄 진입점 `Program.<Main>$`은 이렇게 동작합니다.
+## 2. 진입점 `Program.<Main>$(string[] args) : int` (토큰 0x06000001)
 
 | # | 규칙 | 근거 |
-|---|---|---|
-| M1 | 인자가 2개보다 적으면 사용법 문자열을 출력하고 종료코드 1로 끝납니다. | **[확인]** `ldlen; ldc.i4.2; bge.s`, `ldstr "usage: …"; Console.WriteLine`, `ldc.i4.1; ret` |
-| M2 | 무게는 `int.Parse(args[0])`, 지역은 `args[1]`입니다. | **[확인]** `call Int32.Parse(string)` |
-| M2a | 무게 문자열은 앞뒤 공백과 `+`/`-` 부호를 허용합니다. 숫자가 아니면 FormatException, int 범위를 넘으면 OverflowException이 납니다. | **[추론]** `int.Parse`의 기본 동작에 기댄 내용입니다. |
-| M3 | 세 번째 인자가 있고 정확히 `"express"`일 때만 특송으로 계산합니다. | **[확인]** `ldlen > 2`이면 `args[2] == "express"`, 아니면 `false` |
-| M4 | `fee={요금}`을 출력하고 종료코드 0으로 끝납니다. | **[확인]** `"fee="` 리터럴, `AppendFormatted`, `WriteLine`, `ldc.i4.0; ret` |
-| M4a | `AppendFormatted<T>`의 T는 `int`로 보았습니다. | **[추론]** 제네릭 인스턴스 토큰(`0x2b000001`)의 실제 타입까지는 풀지 않았습니다. |
-| M5 | `CalculateFee`가 던진 예외는 아무도 잡지 않아 프로세스가 비정상 종료합니다. | **[확인]** 메서드에 예외 처리 구간이 0개입니다. **[추론]** 그래서 런타임이 "Unhandled exception"을 출력하고 종료합니다. |
+|---|------|------|
+| M1 | `args.Length < 2`이면 `usage: ShippingFee <weightGrams> <zone> [express]`를 stdout에 출력하고 종료 코드 1을 반환한다. | [관찰] IL 0–17 (`ldc.i4.2; bge.s`, `Console.WriteLine`, `ldc.i4.1; ret`) |
+| M2 | `weight = int.Parse(args[0])`, `zone = args[1]` | [관찰] IL 18–29 |
+| M3 | `express = args.Length > 2 && args[2] == "express"`(ordinal 비교). 그 외 값이나 4번째 이후 인자는 무시한다. | [관찰] IL 30–52. 무시된다는 것은 [추론](참조하는 인덱스가 없음) |
+| M4 | `fee=<fee>`를 출력하고 0을 반환한다. | [관찰] 보간 문자열 `"fee="` + `AppendFormatted<int>`, `ldc.i4.0; ret` |
+| M5 | `int.Parse`는 기본 `NumberStyles.Integer`를 쓴다. 앞뒤 공백과 앞쪽 부호 `+`/`-`를 허용하고, 소수점·천 단위 구분자·16진수는 거부한다(FormatException). int32 범위를 넘으면 OverflowException을 던진다. | 호출 대상 `Int32::Parse(string)`은 [관찰]. 허용 문법은 .NET 문서 지식이라 [추론](현재 문화권 부호 기호도 이 범위) |
+| M6 | 예외(C1, C3, M5)는 처리되지 않는다. 런타임이 stderr에 `Unhandled exception. …`을 출력하고 0이 아닌 코드로 종료한다. | 예외 처리 영역이 0개인 것은 [관찰](`exception_regions: []`). 출력 형식과 종료 코드는 [추론] |
+| M7 | 정수 출력에는 천 단위 구분자가 없다. | [추론] — `int`의 기본 서식 "G" |
 
-## 2. 재구현: `C:/rea-labs/dotnet-bin/fee.mjs`
-- `calculateFee(weightGrams, zone, express)`가 R1~R8을 구현합니다. 32비트 정수가 넘쳐 음수로 돌아가는 동작은 `|0`로, 0 방향 버림 나눗셈은 `Math.trunc`로 흉내 냈습니다.
-- `runCli(args)`가 M1~M5를 구현합니다. `int.Parse`는 정규식으로 근사했습니다.
+## 3. 미확인 사항
+- 문화권이 다른 환경에서 음수 부호 기호가 출력이나 파싱에 미치는 영향은 실행 환경에 달려 있다(이 비교에서는 확인하지 않음).
+- 랩어라운드(C9)는 극단적인 입력에서만 나타난다. 일반 요금은 `base + n*1000 > 2147483647`일 때 랩어라운드된다(overseas는 weight ≥ 2,147,469,001). express는 `fee*3`이 int32를 넘을 때 랩어라운드된다(fee > 715,827,882).
 
-## 3. 비교: `C:/rea-labs/dotnet-bin/compare.mjs`
-33개 입력에서 원본(`dotnet.exe ShippingFee.dll …`)과 재구현의 출력, 종료코드, 예외 종류를 비교했습니다.
-
-| 분류 | 확인한 입력 |
-|---|---|
-| 무게 구간 경계 | 1000g과 1001g, 2000g과 2001g, 10000g과 10001g |
-| 세 지역 | domestic, jeju, overseas 모두 |
-| 특송과 버림 | `1 domestic express` → 4500, `1001 jeju express` → 10500 |
-| `"Express"`·`"fast"` | 특송으로 인정되지 않고 일반 요금 |
-| 예외 4종 | 무게 0·음수, 알 수 없는 지역, 숫자가 아닌 무게, int 범위 초과 |
-| 인자 부족 | 사용법 출력, 종료코드 1 |
-| int 오버플로 | `2147483647 overseas` → `fee=-2147469296` |
-| `int.Parse` 허용 형식 | `" 1500 "`, `"+1500"` |
-
-결과는 **33/33 일치**입니다.
-
-**한계:**
-- 비교는 예외 메시지 전문이 아니라 예외 타입 이름까지만 했습니다.
-- `int.Parse`의 문화권별 형식(예: 전각 숫자)은 재구현에 넣지 않았습니다.
+## 4. 실행 비교로 확인된 것 (compare.mjs, 91/91 일치)
+- M6: 처리되지 않은 예외의 종료 코드는 Windows에서 3762504530(0xE0434352)이었다. 명세 작성 시점에는 [추론]이었다.
+- C9: `2147483647 domestic` → `fee=-2147481296`. 랩어라운드를 실행으로 확인했다.

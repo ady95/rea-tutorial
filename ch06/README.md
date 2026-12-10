@@ -1,6 +1,6 @@
 # 6장. 웹 애플리케이션과 네트워크 분석
 
-검증 환경: REA 6.8.0 · Windows 11 · Chrome 157 · macOS 26.6.2 Chrome 156 · 2026-11-13
+검증 환경: REA 7.1.0 · Windows 11 · Chrome 158 · macOS 26.6.2 Chrome 158 · 2026-12-10
 
 대상: REA 공식 Notes 웹 예제 https://rea.tools/examples/notes-web/
 
