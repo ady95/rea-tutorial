@@ -1,137 +1,122 @@
-// Runs the original Memo Stats main-process code without Electron.
+// 원본 main 프로세스 코드를 가짜 electron 모듈로 로드해,
+// ipcMain.handle 로 등록된 처리기를 꺼내 호출하는 하네스.
 //
-// main.js is read straight out of app.asar (no extraction, no copy on disk),
-// evaluated as a CommonJS module whose `require("electron")` returns a fake.
-// The fake ipcMain records every ipcMain.handle registration so tests can call
-// the original handler directly.
+// - app.asar 를 읽기 전용으로 파싱해 main.js 를 메모리에서 꺼낸다(디스크에 풀지 않음).
+// - Module._load 를 가로채 require("electron") 요청에만 가짜 모듈을 돌려준다.
+// - app.whenReady() 는 끝나지 않는 Promise 를 돌려줘 창 생성 코드가 실행되지 않게 한다.
 
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { builtinModules, createRequire, Module } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import fs from 'node:fs';
+import path from 'node:path';
+import Module from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_ASAR = path.resolve(here, '..', 'memo-bin', 'app.asar');
 
-export const DEFAULT_ASAR_PATH =
-  process.env.MEMO_ASAR ?? path.resolve(here, "../memo-bin/app.asar");
-
-/**
- * Read one file from an ASAR archive.
- * Layout: [u32 4][u32 headerPickleSize] then a pickle holding
- * [u32 payload][u32 jsonLength][json…]; file data starts at 8 + headerPickleSize.
- */
-export function readAsarEntry(asarPath, entryPath) {
-  const archive = readFileSync(asarPath);
-  const headerPickleSize = archive.readUInt32LE(4);
-  const jsonLength = archive.readUInt32LE(12);
-  const header = JSON.parse(archive.toString("utf8", 16, 16 + jsonLength));
+/** ASAR 에서 파일 하나를 Buffer 로 읽는다. */
+export function readAsarFile(asarPath, innerPath) {
+  const buf = fs.readFileSync(asarPath);
+  const headerPickleSize = buf.readUInt32LE(4);
+  const jsonLength = buf.readUInt32LE(12);
+  const header = JSON.parse(buf.subarray(16, 16 + jsonLength).toString('utf8'));
+  const dataStart = 8 + headerPickleSize;
 
   let node = header;
-  for (const part of entryPath.split("/")) {
+  for (const part of innerPath.split('/')) {
     node = node.files?.[part];
-    if (!node) throw new Error(`${entryPath} not found in ${asarPath}`);
+    if (!node) throw new Error(`ASAR 안에 ${innerPath} 가 없습니다`);
   }
-  if (node.unpacked) throw new Error(`${entryPath} is unpacked; not inside the archive`);
-  if (node.offset === undefined) throw new Error(`${entryPath} is not a regular file`);
-
-  const start = 8 + headerPickleSize + Number(node.offset);
-  return archive.subarray(start, start + node.size);
+  if (node.unpacked) throw new Error(`${innerPath} 는 unpacked 항목입니다`);
+  const offset = dataStart + Number(node.offset);
+  return buf.subarray(offset, offset + node.size);
 }
 
-function createFakeElectron() {
+/** 가짜 electron 모듈. 호출 기록과 등록된 처리기를 노출한다. */
+export function createFakeElectron() {
   const handlers = new Map();
-  const windows = [];
-
-  const ipcMain = {
-    handle(channel, listener) {
-      if (handlers.has(channel)) {
-        // Electron throws on a second handler for the same channel.
-        throw new Error(`Attempted to register a second handler for '${channel}'`);
-      }
-      handlers.set(channel, listener);
-    },
-    handleOnce(channel, listener) {
-      this.handle(channel, (...args) => {
-        handlers.delete(channel);
-        return listener(...args);
-      });
-    },
-    removeHandler(channel) {
-      handlers.delete(channel);
-    },
-    on() {},
-    once() {},
-    removeListener() {},
-  };
+  const calls = [];
 
   class BrowserWindow {
-    constructor(options = {}) {
-      this.options = options;
-      this.loaded = null;
-      windows.push(this);
+    constructor(options) {
+      calls.push(['BrowserWindow', options]);
     }
     loadFile(file) {
-      this.loaded = { file };
+      calls.push(['loadFile', file]);
       return Promise.resolve();
     }
-    loadURL(url) {
-      this.loaded = { url };
-      return Promise.resolve();
-    }
-    on() {}
   }
 
-  const app = {
-    whenReady: () => Promise.resolve(),
-    isReady: () => true,
-    on() {},
-    quit() {},
+  const fake = {
+    app: {
+      whenReady() {
+        calls.push(['app.whenReady']);
+        return new Promise(() => {}); // 영원히 대기 → 창을 만들지 않음
+      },
+      on() {},
+      quit() {},
+    },
+    BrowserWindow,
+    ipcMain: {
+      handle(channel, listener) {
+        if (handlers.has(channel)) {
+          throw new Error(`Attempted to register a second handler for '${channel}'`);
+        }
+        handlers.set(channel, listener);
+      },
+      removeHandler(channel) {
+        handlers.delete(channel);
+      },
+      on() {},
+    },
+    contextBridge: { exposeInMainWorld() {} },
+    ipcRenderer: {},
   };
-
-  return { electron: { app, BrowserWindow, ipcMain }, handlers, windows };
+  return { fake, handlers, calls };
 }
 
 /**
- * Evaluate the original main.js against a fake electron module.
- * @returns {Promise<{invoke: (channel: string, ...args: unknown[]) => Promise<unknown>,
- *                    channels: string[], windows: object[], mainSha256: string,
- *                    asarSha256: string}>}
+ * 원본 main.js 를 가짜 electron 으로 실행하고 처리기를 꺼낸다.
+ * 반환: { handlers, calls, invoke(channel, ...args) }
+ * invoke 는 Electron ipcMain.handle 의미론을 흉내 낸다:
+ * 인자와 결과를 structuredClone 하고, 결과를 Promise 로 돌려준다.
  */
-export async function loadOriginalMain({ asarPath = DEFAULT_ASAR_PATH } = {}) {
-  const source = readAsarEntry(asarPath, "main.js");
-  const { electron, handlers, windows } = createFakeElectron();
+export function loadOriginalMain({ asarPath = DEFAULT_ASAR, entry = 'main.js' } = {}) {
+  const code = readAsarFile(asarPath, entry).toString('utf8');
+  const { fake, handlers, calls } = createFakeElectron();
 
-  // Virtual location inside the archive so __dirname-based paths look like Electron's.
-  const filename = path.join(asarPath, "main.js");
-  const nodeRequire = createRequire(filename);
-  const sandboxedRequire = (id) => {
-    if (id === "electron") return electron;
-    if (id.startsWith("node:") || builtinModules.includes(id)) return nodeRequire(id);
-    throw new Error(`harness: main.js required unexpected module '${id}'`);
+  // 원본이 기대하는 __dirname/__filename 은 asar 내부 가상 경로
+  const filename = path.join(asarPath, entry);
+  const mod = new Module(filename, null);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(path.dirname(asarPath));
+
+  const originalLoad = Module._load;
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'electron') return fake;
+    return originalLoad.call(this, request, parent, isMain);
   };
+  try {
+    mod._compile(code, filename);
+  } finally {
+    Module._load = originalLoad; // 다른 코드에 영향이 없도록 즉시 복원
+  }
 
-  // Same realm as the tests, so deepStrictEqual sees ordinary Object/Array prototypes.
-  const wrapper = vm.runInThisContext(Module.wrap(source.toString("utf8")), { filename });
-  const module = { exports: {} };
-  wrapper.call(module.exports, module.exports, sandboxedRequire, module, filename, path.dirname(filename));
+  const fakeEvent = Object.freeze({ sender: { id: 1 }, senderFrame: null, processId: 0, frameId: 0 });
 
-  // Let app.whenReady().then(...) run so window creation errors surface here.
-  await new Promise((resolve) => setImmediate(resolve));
+  async function invoke(channel, ...args) {
+    const handler = handlers.get(channel);
+    if (!handler) throw new Error(`No handler registered for '${channel}'`);
+    const clonedArgs = args.map((a) => structuredClone(a));
+    const result = await handler(fakeEvent, ...clonedArgs);
+    return structuredClone(result);
+  }
 
-  const fakeEvent = { sender: { id: 1, send() {} }, senderFrame: null, processId: 0, frameId: 0 };
+  return { handlers, calls, invoke };
+}
 
-  return {
-    async invoke(channel, ...args) {
-      const handler = handlers.get(channel);
-      if (!handler) throw new Error(`No handler registered for '${channel}'`);
-      // ipcMain.handle resolves the handler's return value (sync or async).
-      return handler(fakeEvent, ...args);
-    },
-    channels: [...handlers.keys()],
-    windows,
-    mainSha256: createHash("sha256").update(source).digest("hex"),
-    asarSha256: createHash("sha256").update(readFileSync(asarPath)).digest("hex"),
-  };
+// 직접 실행 시 간단 데모: node harness.mjs "메모 #Tag"
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { handlers, invoke } = loadOriginalMain();
+  console.log('registered channels:', [...handlers.keys()]);
+  console.log(await invoke('memo:summarize', process.argv[2] ?? 'hello #World\r\n#world #메모'));
 }

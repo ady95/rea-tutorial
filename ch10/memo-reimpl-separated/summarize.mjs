@@ -1,47 +1,55 @@
-// Memo Stats: clean-room reimplementation from REQUIREMENTS.md (sections 2-5).
-// Pure function, no dependencies (R5.1), no validation or throwing (R5.2).
+// Memo Stats — clean-room reimplementation from REQUIREMENTS.md (R2–R5).
+// Pure, synchronous, no dependencies (R2.2, R2.3, R5.1).
 
-const WORDS_PER_MINUTE = 200; // R4.3.1
+// R4.1: line separator is LF or CRLF; a lone CR does not split.
+const LINE_SPLIT = /\r?\n/;
+// R4.2: ECMAScript \s (includes NBSP, U+3000, U+FEFF, Zs; excludes U+200B).
+const WORD_SPLIT = /\s+/;
+// R4.4: '#' followed by one or more \p{L}, \p{N} or '_' (code-point based, u flag).
+const TAG_RE = /#([\p{L}\p{N}_]+)/gu;
 
-export function summarize(text) {
-  // R2.1/R2.2 (optional per R2.3): null/undefined -> "", otherwise String(value).
-  const src = text == null ? "" : String(text);
+export function summarize(input) {
+  // R3.1: null/undefined -> "", everything else -> String(value). R3.2: no other validation.
+  const text = String(input ?? "");
 
-  // R4.1.1: only LF and CRLF separate lines (lone CR and U+2028 do not).
-  // R4.1.2/R4.1.3: count pieces that are non-empty after String#trim().
+  // R4.1: count lines whose trim() is non-empty; empty input -> 0.
   let lines = 0;
-  for (const piece of src.split(/\r?\n/)) {
-    if (piece.trim() !== "") lines++;
+  for (const line of text.split(LINE_SPLIT)) {
+    if (line.trim() !== "") lines++;
   }
 
-  // R4.2.1/R4.2.2: split on runs of JS \s, drop empty edge pieces.
-  // R4.2.3: punctuation is not special.
+  // R4.2: split whole input on \s+, drop empty pieces (leading/trailing whitespace).
   let words = 0;
-  for (const piece of src.split(/\s+/)) {
+  for (const piece of text.split(WORD_SPLIT)) {
     if (piece !== "") words++;
   }
 
-  // R4.3.1: max(1, ceil(words / 200)).
-  const readingMinutes = Math.max(1, Math.ceil(words / WORDS_PER_MINUTE));
+  // R4.3: max(1, ceil(words / 200)).
+  const readingMinutes = Math.max(1, Math.ceil(words / 200));
 
-  // R4.4.1-R4.4.4: '#' followed by a maximal run of L*, N*, or '_'; no word
-  // boundary required; global left-to-right non-overlapping scan.
-  // R4.4.5/R4.4.6: lowercase (locale-independent) before counting.
+  // R4.4 extraction (left-to-right, non-overlapping, no preceding-char condition)
+  // + normalization (locale-independent toLowerCase, no NFC) + counting.
   const counts = new Map();
-  for (const m of src.matchAll(/#([\p{L}\p{N}_]+)/gu)) {
+  for (const m of text.matchAll(TAG_RE)) {
     const tag = m[1].toLowerCase();
-    counts.set(tag, (counts.get(tag) || 0) + 1);
+    counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
 
-  // R4.4.7: count desc, then tag asc by UTF-16 code units (< / >, not localeCompare).
-  // R4.4.8: keep at most 3. R4.4.9: { tag, count } key order.
+  // R4.4 sort: count desc, then tag asc by UTF-16 code units (< / >, no localeCompare).
+  // R4.4 slice: top 3; each element is { tag, count } in that order.
   const tags = [...counts]
-    .sort(([ta, ca], [tb, cb]) => (cb - ca) || (ta < tb ? -1 : ta > tb ? 1 : 0))
-    .slice(0, 3)
-    .map(([tag, count]) => ({ tag, count }));
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => {
+      if (a.count !== b.count) return b.count - a.count;
+      if (a.tag < b.tag) return -1;
+      if (a.tag > b.tag) return 1;
+      return 0;
+    })
+    .slice(0, 3);
 
-  // Section 3: keys in this exact order.
+  // Output: exactly these four properties in this order (section 4, R5.3 plain data).
   return { lines, words, readingMinutes, tags };
 }
 
+// R2.1: default export is the same function.
 export default summarize;

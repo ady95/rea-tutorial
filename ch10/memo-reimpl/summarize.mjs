@@ -1,55 +1,66 @@
-// Memo statistics, reimplemented from REQUIREMENTS.md (requirement IDs in comments).
+// Memo Stats 통계 기능 재구현 (REQUIREMENTS.md 기준)
 
-const LINE_BREAK = /\r?\n/; // R-4.1.1: LF or CRLF; a lone CR is not a break
-const NON_SPACE_RUN = /\S+/g; // R-4.2.1: words are runs of non-whitespace
-const TAG = /#([\p{L}\p{N}_]+)/gu; // R-4.4.1
-const WORDS_PER_MINUTE = 200; // R-4.3.1
-const MAX_TAGS = 3; // R-4.4.7
+const WORDS_PER_MINUTE = 200; // R4.3
+const MAX_TAGS = 3; // R4.4-5
+const LINE_BREAK = /\r?\n/; // R4.1-1: LF 또는 CRLF
+const WHITESPACE_RUN = /\s+/; // R4.2-1
+const TAG_PATTERN = /#([\p{L}\p{N}_]+)/gu; // R4.4-1
 
-/**
- * @param {unknown} input text from the renderer; null/undefined become "" (R-2.2)
- * @returns {{lines: number, words: number, readingMinutes: number,
- *            tags: {tag: string, count: number}[]}}
- */
-export function summarize(input) {
-  const text = String(input ?? "");
-  const words = countWords(text);
-  return {
-    lines: countLines(text),
-    words,
-    readingMinutes: Math.max(1, Math.ceil(words / WORDS_PER_MINUTE)),
-    tags: topTags(text),
-  };
-}
-
-// R-4.1: lines whose trimmed content is not empty.
-function countLines(text) {
+/** R4.1: trim() 후 비어 있지 않은 줄의 수 */
+export function countLines(text) {
   let count = 0;
   for (const line of text.split(LINE_BREAK)) {
-    if (line.trim().length > 0) count++;
+    if (line.trim().length > 0) count += 1;
   }
   return count;
 }
 
-// R-4.2
-function countWords(text) {
-  return text.match(NON_SPACE_RUN)?.length ?? 0;
-}
-
-// R-4.4: case-insensitive tag counts, count desc then code-unit asc, top 3.
-function topTags(text) {
-  const counts = new Map();
-  for (const [, name] of text.matchAll(TAG)) {
-    const tag = name.toLowerCase(); // R-4.4.4
-    counts.set(tag, (counts.get(tag) ?? 0) + 1);
+/** R4.2: 공백 문자 연속으로 나눈 비어 있지 않은 조각의 수 */
+export function countWords(text) {
+  let count = 0;
+  for (const piece of text.split(WHITESPACE_RUN)) {
+    if (piece.length > 0) count += 1;
   }
-  return Array.from(counts, ([tag, count]) => ({ tag, count }))
-    .sort((a, b) => b.count - a.count || compareCodeUnits(a.tag, b.tag))
-    .slice(0, MAX_TAGS);
+  return count;
 }
 
-// R-4.4.6: plain UTF-16 code-unit order, not locale order.
+/** R4.3 */
+export function readingMinutes(words) {
+  return Math.max(1, Math.ceil(words / WORDS_PER_MINUTE));
+}
+
+/** UTF-16 코드 유닛 순 비교 (R4.4-4, localeCompare 아님) */
 function compareCodeUnits(a, b) {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 }
+
+/** R4.4: 상위 태그 최대 3개 */
+export function topTags(text) {
+  const counts = new Map();
+  for (const match of text.matchAll(TAG_PATTERN)) {
+    const tag = match[1].toLowerCase();
+    counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+  const list = Array.from(counts, ([tag, count]) => ({ tag, count }));
+  list.sort((x, y) => y.count - x.count || compareCodeUnits(x.tag, y.tag));
+  return list.slice(0, MAX_TAGS);
+}
+
+/** R3/R4: 문자열 텍스트 → 통계 객체 */
+export function summarize(text) {
+  const words = countWords(text);
+  return {
+    lines: countLines(text),
+    words,
+    readingMinutes: readingMinutes(words),
+    tags: topTags(text),
+  };
+}
+
+/** R2.2: IPC 처리기 수준 입력 강제 변환까지 포함한 진입점 */
+export function summarizeIpcArg(arg) {
+  return summarize(String(arg ?? ''));
+}
+
+export const CHANNEL = 'memo:summarize'; // R1.1
