@@ -54,5 +54,5 @@ mkdir -p ~/rea-labs/memo-bin && cp release/app.asar ~/rea-labs/memo-bin/
 
 - harness.mjs는 작업 폴더 옆의 ../memo-bin/app.asar를 읽습니다. 그래서 위처럼 memo-reimpl을 C:/rea-labs 아래로 복사해 memo-bin 옆에 두고 실행합니다.
 - 실행 1의 테스트는 빌드 해시를 확인하지 않아, 직접 빌드한 ASAR(3,152바이트 등)에서도 69개가 모두 통과합니다. 6.8.0판 결과물에 있던 "해시 테스트 하나가 실패할 수 있다"는 안내는 이번 결과물에는 해당하지 않습니다.
-- 실행 2의 harness.mjs는 읽은 ASAR의 SHA-256을 확인합니다. 해시가 분석한 빌드와 다르면 실패하므로, 직접 빌드한 ASAR로 실행 2를 돌릴 때는 결과가 책과 다를 수 있습니다(본문 10-4).
+- 실행 2의 harness.mjs는 ASAR에서 꺼낸 내부 파일의 바이트를 그 ASAR 헤더에 적힌 무결성 값(integrity)과 대조합니다. 분석 당시 ASAR와 같은 빌드인지 확인하는 고정 해시 검사는 없으므로, 내용이 다른 ASAR라도 헤더가 맞으면 통과합니다(본문 10-4). 분석한 빌드와 같은지까지 보장하려면 기대하는 ASAR SHA-256을 따로 보관해 비교하는 검사를 추가해야 합니다.
 - REQUIREMENTS.md에 적힌 경로는 책의 기준 경로(C:/rea-labs)로 바꿨습니다.
